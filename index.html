@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>для тебя 🌸</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100%;height:100%;touch-action:manipulation}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Распускающийся цветок из слов «я тебя люблю». Нажмите, чтобы начать заново."></canvas>
+<script>
+const PHRASE = "я тебя люблю ";   // здесь можно поменять слова
+const c = document.getElementById("c"), g = c.getContext("2d");
+if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
+
+// от почти чёрного через малиновый к бледно-розовому
+const COLORS = ["#3a0620","#5c0a32","#850f48","#ad145c","#d61f74","#f23d90","#ff70ad","#ffa3ca","#ffd6e8"];
+// [лепестков, длина, раскрытие]: два яруса лилии по три лепестка
+const LAYERS = [[3,1.20,1.20],[3,1.10,0.95]];
+
+let W, H, cell, cols, rows, start = performance.now(), dust = null;
+function resize(){
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  c.width = W*d; c.height = H*d; g.setTransform(d,0,0,d,0,0);
+  cell = Math.max(5, Math.min(W, H)/68);
+  cols = Math.ceil(W/cell); rows = Math.ceil(H/cell);
+  dust = null;
+}
+addEventListener("resize", resize); resize();
+c.addEventListener("pointerdown", () => { start = performance.now(); dust = null; });
+
+const ease = x => { x = Math.max(0, Math.min(1, x)); return x*x*(3-2*x); };
+
+function flower(t){
+  const z = new Float32Array(cols*rows).fill(-1e9), col = new Int8Array(cols*rows).fill(-1);
+  const bloom = ease((t-0.3)/4.5);
+  const size = Math.min(W*0.44, H*0.34), spin = t*0.18, ct = Math.cos(1.05), st = Math.sin(1.05);
+  // точка в пространстве -> клетка экрана, с учётом глубины
+  function put(rad, th, up, color){
+    const x = rad*Math.sin(th), q = rad*Math.cos(th), yy = up - 0.25;
+    const sy = yy*ct - q*st, depth = yy*st + q*ct;
+    const gx = (W/2 + x*size)/cell | 0, gy = (H/2 - sy*size)/cell | 0;
+    if (gx<0 || gy<0 || gx>=cols || gy>=rows) return;
+    const k = gy*cols + gx;
+    if (depth <= z[k]) return;
+    z[k] = depth; col[k] = color;
+  }
+  LAYERS.forEach(([n, len, open], l) => {
+    for (let i=0; i<n; i++){
+      const phi = i/n*Math.PI*2 + l*Math.PI/3;
+      for (let a=0; a<=60; a++){
+        const u = a/60;
+        const bend = 0.07 + open*bloom*Math.pow(u,0.35) + 1.1*u*u*u*bloom;
+        const r = len*u*Math.sin(bend), y = len*u*Math.cos(bend);
+        const w = len*0.27*Math.pow(Math.sin(Math.PI*(u*0.94+0.03)), 0.9);   // острый кончик
+        for (let b=0; b<=24; b++){
+          const v = b/12 - 1;
+          const th = phi + spin + v*Math.min(0.85, w/Math.max(r, 0.08));
+          let light = 0.2 + 0.45*u + 0.18*Math.cos(th-0.9) + l*0.08;
+          if (Math.abs(v)>0.85) light += 0.35;              // светлый край
+          if (Math.abs(v)<0.1) light -= 0.25;               // прожилка
+          if (u>0.15 && u<0.55 && Math.abs(v)<0.6 && (a*7+b*13+i*5)%23 < 2) light = 0.08; // крапинки
+          put(r, th, y + 0.09*v*v*w*2, Math.max(0, Math.min(8, light*9 | 0)));
+        }
+      }
+    }
+  });
+  // тычинки
+  for (let i=0; i<6; i++){
+    const th = i/6*Math.PI*2 + 0.5 + spin;
+    for (let a=0; a<=50; a++){
+      const u = a/50;
+      put(0.42*u*u*bloom, th, u*(0.55 + 0.45*bloom), 7);
+    }
+    for (let d=-3; d<=3; d++) put(0.42*bloom + d*0.014, th + d*0.03, 0.56 + 0.45*bloom, 8);
+  }
+  const out = [];
+  for (let k=0; k<col.length; k++) if (col[k]>=0){
+    const x = k%cols, y = k/cols | 0;
+    out.push({x:x*cell, y:y*cell, c:col[k], ch:PHRASE[(x + y*3) % PHRASE.length]});
+  }
+  return out;
+}
+
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function frame(now){
+  const t = still ? 7 : ((now - start)/1000) % 15;
+  g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(0,0,W,H);
+  g.font = `bold ${cell*1.3}px monospace`; g.textBaseline = "top";
+  if (t < 10.5){
+    dust = null;
+    for (const p of flower(t)){ g.fillStyle = COLORS[p.c]; g.fillText(p.ch, p.x, p.y); }
+  } else {
+    // рассыпается на частицы
+    if (!dust) dust = flower(10.5).map(p => ({...p, vx:(Math.random()-0.5)*cell*9, vy:(Math.random()-0.7)*cell*9}));
+    const s = t - 10.5;
+    g.globalAlpha = Math.max(0, 1 - s/3.5);
+    for (const p of dust){
+      g.fillStyle = COLORS[p.c];
+      g.fillText(p.ch, p.x + p.vx*s + Math.sin(s*3 + p.y)*cell, p.y + p.vy*s + s*s*cell);
+    }
+  }
+  if (!still) requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+if (still) addEventListener("resize", () => requestAnimationFrame(frame));
+</script>
+</body>
+</html>
